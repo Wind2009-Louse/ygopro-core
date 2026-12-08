@@ -1826,6 +1826,15 @@ int32_t scriptlib::duel_negate_related_chain(lua_State *L) {
 		return 0;
 	for(auto it = pduel->game_field->core.current_chain.rbegin(); it != pduel->game_field->core.current_chain.rend(); ++it) {
 		if(it->triggering_effect->get_handler() == pcard && pcard->is_has_relation(*it)) {
+			// 无效必须记在连锁上。只挂 EFFECT_DISABLE_CHAIN 的话，陷阱怪兽回魔陷区或被盖放时
+			// reset(RESET_TURN_SET) 会把这张效果清掉，已经发动的效果就会继续结算。
+			if(!(it->flag & CHAIN_DISABLE_EFFECT) && pduel->game_field->is_chain_disablable(it->chain_count)) {
+				it->flag |= CHAIN_DISABLE_EFFECT;
+				it->disable_reason = pduel->game_field->core.reason_effect;
+				it->disable_player = pduel->game_field->core.reason_player;
+				pduel->write_buffer8(MSG_CHAIN_DISABLED);
+				pduel->write_buffer8(it->chain_count);
+			}
 			effect* negeff = pduel->new_effect();
 			negeff->owner = pduel->game_field->core.reason_effect->get_handler();
 			negeff->type = EFFECT_TYPE_SINGLE;

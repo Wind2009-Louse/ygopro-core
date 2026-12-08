@@ -239,6 +239,13 @@ struct processor {
 	card_set self_destroy_set;
 	card_set self_tograve_set;
 	card_set trap_monster_adjust_set[2];
+	// 表侧陷阱怪兽送回魔陷区期间，暂时摘掉「直到回合结束」无效上的区域重置位。
+	// 效果指针只在效果仍挂在该卡上时解引用。
+	struct trap_negate_reset {
+		effect* peffect;
+		uint32_t reset_bits;
+	};
+	std::unordered_map<card*, std::vector<trap_negate_reset>> trap_monster_negate_shield;
 	card_set release_cards;
 	card_set release_cards_ex;
 	card_set release_cards_ex_oneof;
@@ -601,6 +608,10 @@ public:
 	int32_t swap_control(uint16_t step, effect* reason_effect, uint8_t reason_player, group* targets1, group* targets2, uint16_t reset_phase, uint8_t reset_count);
 	int32_t self_destroy(uint16_t step, card* ucard, int32_t p);
 	int32_t trap_monster_adjust(uint16_t step);
+	// 表侧陷阱怪兽即将被送回魔陷区时，保住直到回合结束的卡片无效。
+	void shield_faceup_trap_negates(card* pcard);
+	// 区域重置结束后，把刚才摘掉的重置位挂回去。
+	void restore_faceup_trap_negates(card* pcard);
 	int32_t equip(uint16_t step, uint8_t equip_player, card* equip_card, card* target, uint32_t up, uint32_t is_step);
 	int32_t draw(uint16_t step, effect* reason_effect, uint32_t reason, uint8_t reason_player, uint8_t playerid, int32_t count);
 	int32_t damage(uint16_t step, effect* reason_effect, uint32_t reason, uint8_t reason_player, card* reason_card, uint8_t playerid, int32_t amount, uint32_t is_step);

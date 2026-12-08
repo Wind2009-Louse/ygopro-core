@@ -1284,6 +1284,49 @@ int32_t field::self_destroy(uint16_t step, card* ucard, int32_t p) {
 	}
 	return TRUE;
 }
+namespace {
+constexpr uint32_t TRAP_MONSTER_NEGATE_RESET_MASK = RESET_TURN_SET | RESET_LEAVE | RESET_TOFIELD;
+// 这三类效果表示「这张卡的效果被无效」，不是卡片自己的永续效果。
+bool is_card_negate_effect(const effect* peffect) {
+	switch(peffect->code) {
+	case EFFECT_DISABLE:
+	case EFFECT_DISABLE_EFFECT:
+	case EFFECT_DISABLE_TRAPMONSTER:
+		return true;
+	default:
+		return false;
+	}
+}
+}
+void field::shield_faceup_trap_negates(card* pcard) {
+	if(!(pcard->current.position & POS_FACEUP))
+		return;
+	std::vector<processor::trap_negate_reset> saved;
+	for(auto& it : pcard->indexer) {
+		effect* peffect = it.first;
+		if(!is_card_negate_effect(peffect))
+			continue;
+		uint32_t bits = peffect->reset_flag & TRAP_MONSTER_NEGATE_RESET_MASK;
+		if(!bits)
+			continue;
+		// 送回魔陷区的 reset 马上就会看到这些标志。先摘掉，避免这次移动把无效清掉。
+		peffect->reset_flag &= ~TRAP_MONSTER_NEGATE_RESET_MASK;
+		saved.push_back({peffect, bits});
+	}
+	if(!saved.empty())
+		core.trap_monster_negate_shield[pcard] = std::move(saved);
+}
+void field::restore_faceup_trap_negates(card* pcard) {
+	auto saved = core.trap_monster_negate_shield.find(pcard);
+	if(saved == core.trap_monster_negate_shield.end())
+		return;
+	for(auto& item : saved->second) {
+		// 效果可能已经因为送墓等其他重置被删除，这时只丢掉记录。
+		if(pcard->indexer.find(item.peffect) != pcard->indexer.end())
+			item.peffect->reset_flag |= item.reset_bits;
+	}
+	core.trap_monster_negate_shield.erase(saved);
+}
 int32_t field::trap_monster_adjust(uint16_t step) {
 	switch(step) {
 	case 0: {
@@ -1344,6 +1387,8 @@ int32_t field::trap_monster_adjust(uint16_t step) {
 		uint8_t tp = infos.turn_player;
 		for(uint8_t p = 0; p < 2; ++p) {
 			for(auto& pcard : core.trap_monster_adjust_set[tp]) {
+				// 表侧送回不是盖放。直到回合结束的无效要留到换区重置之后。
+				shield_faceup_trap_negates(pcard);
 				pcard->reset(RESET_TURN_SET, RESET_EVENT);
 				if(core.duel_rule <= 4)
 					refresh_location_info_instant();
@@ -4570,6 +4615,8 @@ int32_t field::move_to_field(uint16_t step, card* target, uint32_t enable, uint3
 				flag |= 0x100U << get_pzone_sequence(1);
 			if(!flag) {
 				core.units.begin()->step = 3;
+				if(ret == RETURN_TRAP_MONSTER_TO_SZONE)
+					restore_faceup_trap_negates(target);
 				if(target->current.location != LOCATION_GRAVE)
 					send_to(target, 0, REASON_RULE, PLAYER_NONE, PLAYER_NONE, LOCATION_GRAVE, 0, POS_FACEUP);
 				return FALSE;
@@ -4593,6 +4640,8 @@ int32_t field::move_to_field(uint16_t step, card* target, uint32_t enable, uint3
 			}
 			if(ct <= 0) {
 				core.units.begin()->step = 3;
+				if(ret == RETURN_TRAP_MONSTER_TO_SZONE)
+					restore_faceup_trap_negates(target);
 				if(target->current.location != LOCATION_GRAVE)
 					send_to(target, 0, REASON_RULE, PLAYER_NONE, PLAYER_NONE, LOCATION_GRAVE, 0, POS_FACEUP);
 				return FALSE;
@@ -4691,6 +4740,9 @@ int32_t field::move_to_field(uint16_t step, card* target, uint32_t enable, uint3
 				target->clear_card_target();
 			}
 		}
+		// 换区重置已经结束。表侧陷阱怪兽的「直到回合结束」无效把重置位挂回去，之后盖放或离场仍会清掉。
+		if(ret == RETURN_TRAP_MONSTER_TO_SZONE)
+			restore_faceup_trap_negates(target);
 		if(!(target->current.location & LOCATION_ONFIELD))
 			target->clear_relate_effect();
 		if(ret == RETURN_TEMP_REMOVE_TO_FIELD) {
@@ -4838,6 +4890,9 @@ int32_t field::move_to_field(uint16_t step, card* target, uint32_t enable, uint3
 		return TRUE;
 	}
 	case 4: {
+		// 没走到换区重置（例如魔陷区放不下而送墓）时，把记录清掉。送墓前已经恢复过的会直接返回。
+		if(ret == RETURN_TRAP_MONSTER_TO_SZONE)
+			restore_faceup_trap_negates(target);
 		returns.ivalue[0] = FALSE;
 		return TRUE;
 	}
